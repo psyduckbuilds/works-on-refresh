@@ -127,7 +127,7 @@ function helpers({ header, ignore }) {
   const met = new Map();
   window.__ma = {
     painted, cover, css,
-    state: () => ({ theme: document.documentElement.dataset.theme ?? null, bg: pageBg().slice(0, 3), h1: h1Shown(), cover: !!cover(), y: Math.round(scrollY), title: document.title, h1InView: (() => { const r = document.querySelector('h1')?.getBoundingClientRect(); return !!r && r.bottom > 0 && r.top < innerHeight; })() }),
+    state: () => ({ theme: document.documentElement.dataset.theme ?? null, bg: pageBg().slice(0, 3), fg: rgba(getComputedStyle(document.querySelector('h1') ?? document.body).color).slice(0, 3), h1: h1Shown(), cover: !!cover(), y: Math.round(scrollY), title: document.title, h1InView: (() => { const r = document.querySelector('h1')?.getBoundingClientRect(); return !!r && r.bottom > 0 && r.top < innerHeight; })() }),
     colour: () => {
       const out = []; const h = findHeader(); const hr = h?.getBoundingClientRect();
       const up = h && hr.bottom > 4 && shown(h);
@@ -166,13 +166,19 @@ const context = async (viewport, extra = {}) => {
 };
 const open = async (ctx, url, settle = 2200) => {
   const p = await ctx.newPage(); p.errs = [];
-  p.on('pageerror', (e) => p.errs.push(e.message.split('\n')[0]));
-  await p.goto(url, { waitUntil: 'load', timeout: 45000 }); await sleep(settle);
+  // Leaving a page while its video starts always rejects play(). Nobody sees that.
+  p.on('pageerror', (e) => { if (!/play\(\) request was interrupted/.test(e.message)) p.errs.push(e.message.split('\n')[0]); });
+  p.status = (await p.goto(url, { waitUntil: 'load', timeout: 45000 }))?.status(); await sleep(settle);
   return p;
 };
 const scrollTo = async (p, y) => { await p.evaluate((v) => window.scrollTo({ top: v, behavior: 'instant' }), y); await sleep(700); };
 
 const t00 = Date.now(); const step = (m) => console.error(`[${Math.round((Date.now() - t00) / 1000)}s] ${m}`);
+// Give a slow loader or transition up to 6 more seconds to leave.
+async function uncover(p, ref) {
+  for (let i = 0; i < 12 && !ref?.cover && await p.evaluate(() => __ma.cover()).catch(() => null); i++) await sleep(500);
+}
+
 // Scroll the whole page and collect the text a visitor would have seen, plus its height.
 async function survey(p) {
   await p.evaluate(() => __ma.reset());
@@ -191,7 +197,9 @@ async function main() {
   // Crawl. Each page's direct load is the reference that click arrivals are compared with.
   const desk = await context(DESKTOP); const pages = new Map(); const queue = [start.href.split('#')[0]]; const queued = new Set(queue.map(where));
   while (queue.length && pages.size < +opt.max) {
-    const url = queue.shift(); const p = await open(desk, url);
+    const url = queue.shift(); const p = await open(desk, url).catch((e) => { if (!pages.size) throw e; console.log(`Not audited: ${where(url)} did not load (${e.message.split('\n')[0]})`); });
+    if (!p) continue;
+    if (!pages.size && p.status >= 400) throw new Error(`${url} answered ${p.status}, so there is nothing to audit (a bot block, a login or a wrong address)`);
     const key = where(p.url());
     if (!pages.has(key)) {
       const pg = { url, ref: await p.evaluate(() => __ma.state()), links: await p.evaluate(() => __ma.links()), errs: p.errs };
@@ -241,7 +249,7 @@ async function main() {
       step('measuring direct visits');
       await pool([...pages.values()], 3, async (pg) => {
         const seen = [];
-        for (let i = 0; i < 2; i++) { const ctx = await context(DESKTOP); const p = await open(ctx, pg.url); const s = await p.evaluate(() => __ma.state()); seen.push({ ...await survey(p), title: s.title }); pg.errs.push(...p.errs); await ctx.close(); }
+        try { for (let i = 0; i < 2; i++) { const ctx = await context(DESKTOP); const p = await open(ctx, pg.url); const s = await p.evaluate(() => __ma.state()); seen.push({ ...await survey(p), title: s.title }); pg.errs.push(...p.errs); await ctx.close(); } } catch (e) { note('nav', `${where(pg.url)}: direct visit failed, so its text was not compared (${e.message.split('\n')[0]})`); return; }
         const [a, b] = seen; const inB = new Set(b.shown);
         pg.direct = { shown: [...new Set(a.shown)].filter((t) => inB.has(t)), title: a.title === b.title ? a.title : null, height: Math.abs(a.height - b.height) <= 20 ? a.height : null };
       });
@@ -254,16 +262,26 @@ async function main() {
       if (!jobs.has(id) || (u.hash && jobs.get(id).from === where(u))) jobs.set(id, { from: k, pg, href: l.href });
     }
     const all = [...jobs.values()].filter((j) => only.has('nav') || new URL(j.href).hash); const curtains = [];
+    // Spend the link limit on destinations that have a direct visit to compare with.
+    all.sort((a, b) => pages.has(where(b.href)) - pages.has(where(a.href)));
     step(`clicking ${Math.min(all.length, +opt.links)} links`);
     if (all.length > +opt.links) note('nav', `${all.length - opt.links} links not clicked (limit ${opt.links}).`);
-    await pool(all.slice(0, +opt.links), 3, async ({ from, pg, href }) => {
+    const visit = async ({ from, pg, href }, fail, first) => {
       const u = new URL(href); const to = where(u); const tag = `${from} -> ${to}${u.hash}`; const ref = pages.get(to)?.ref;
       const ctx = await context(DESKTOP);
       try {
         const p = await open(ctx, pg.url, 1500);
-        await p.evaluate((h) => [...document.querySelectorAll('a[href]')].find((a) => a.href === h && a.getBoundingClientRect().width > 4)?.setAttribute('data-ma', ''), href);
+        // A menu often holds a hidden copy of the link, and an intro can cover the page, so look for a copy that takes clicks, for a while.
+        await p.evaluate(async (h) => {
+          for (let i = 0; i < 4; i++) {
+            for (const a of [...document.querySelectorAll('a[href]')].filter((x) => x.href === h).slice(0, 5)) {
+              a.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); await new Promise((r) => setTimeout(r, 700));
+              const r = a.getBoundingClientRect(); const top = r.width > 4 && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              if (top && a.contains(top) && __ma.painted(a)) { a.setAttribute('data-ma', ''); return; }
+            }
+          }
+        }, href);
         const before = p.errs.length; const a = p.locator('[data-ma]'); let clicked = true;
-        await a.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' })).catch(() => {}); await sleep(900);
         await a.click({ timeout: 4000, noWaitAfter: true }).catch(() => { clicked = false; });
         if (!clicked) { note(u.hash ? 'hash' : 'nav', `${tag}: could not click the link (hidden or covered). Check it by hand.`); return; }
         await p.mouse.move(0, DESKTOP.height / 2);
@@ -273,8 +291,8 @@ async function main() {
           if (!arrived && where(p.url()) === to) arrived = Date.now();
           await sleep(40);
         }
-        const at = where(p.url()); const st = await p.evaluate(() => __ma.state()); const kind = u.hash ? 'hash' : 'nav';
-        res[kind].ran++;
+        const at = where(p.url()); await uncover(p, ref); const st = await p.evaluate(() => __ma.state()); const kind = u.hash ? 'hash' : 'nav';
+        if (first && (u.hash || ref)) res[kind].ran++;
         if (at !== to) { // a redirect also happens on a direct visit
           const direct = await open(ctx, href, 0); const real = where(direct.url()); await direct.close();
           if (at !== real) { fail(kind, `${tag}: ended on ${at}`); return; }
@@ -287,9 +305,11 @@ async function main() {
         } else if (ref) {
           if (st.y > 50) (st.h1InView || !ref.h1InView ? note : fail)('nav', `${tag}: arrived scrolled to ${st.y}px${ref.h1InView && !st.h1InView ? ', with the h1 off screen' : ''}`);
           if (ref.h1 && !st.h1) fail('nav', `${tag}: the h1 is hidden (it shows on a direct visit)`);
-          if (st.theme !== ref.theme) fail('nav', `${tag}: page theme "${st.theme ?? ''}", but "${ref.theme ?? ''}" on a direct visit`);
-          else if (st.bg.some((v, i) => Math.abs(v - ref.bg[i]) > 6)) fail('nav', `${tag}: background rgb(${st.bg}), but rgb(${ref.bg}) on a direct visit`);
-          if (curtain) curtains.push({ tag, curtain, ok: curtain.every((v, i) => Math.abs(v - ref.bg[i]) <= 6), want: ref.bg });
+          const off = (x) => st[x].some((v, i) => Math.abs(v - ref[x][i]) > 6);
+          if (st.theme !== ref.theme) (off('bg') || (st.h1 && ref.h1 && off('fg')) ? fail : note)('nav', `${tag}: page theme "${st.theme ?? ''}", but "${ref.theme ?? ''}" on a direct visit${off('bg') || (st.h1 && ref.h1 && off('fg')) ? '' : '. The colours match, so visitors may not notice'}`);
+          else if (st.h1 && ref.h1 && off('fg')) fail('nav', `${tag}: heading colour rgb(${st.fg}), but rgb(${ref.fg}) on a direct visit`);
+          else if (off('bg')) fail('nav', `${tag}: background rgb(${st.bg}), but rgb(${ref.bg}) on a direct visit`);
+          if (curtain && first) curtains.push({ tag, curtain, ok: curtain.every((v, i) => Math.abs(v - ref.bg[i]) <= 6), want: ref.bg });
         } else note('nav', `${tag}: destination is past the page limit, so its look was not compared`);
         const direct = !u.hash && pages.get(to)?.direct;
         if (direct) {
@@ -303,14 +323,23 @@ async function main() {
           if (errs.length) fail('nav', `${tag}: errors only after the click: ${errs.join(' | ')}`);
         }
         if (at !== from) {
-          await p.goBack({ waitUntil: 'commit', timeout: 8000 }).catch(() => {}); await sleep(2600);
+          await p.goBack({ waitUntil: 'commit', timeout: 8000 }).catch(() => {}); await sleep(2600); await uncover(p, pg.ref);
           const b = await p.evaluate(() => ({ ...__ma.state(), bad: __ma.colour().out }));
           if (where(p.url()) !== from) fail(kind, `${tag}: Back went to ${where(p.url())}`);
           else if (b.cover && !pg.ref.cover) fail(kind, `${tag}: after Back a full-screen layer covers the page`);
           else for (const m of b.bad) fail(kind, `${tag}: after Back ${m}`);
         }
-      } catch (e) { fail(u.hash ? 'hash' : 'nav', `${tag}: ${e.message.split('\n')[0]}`); } finally { await ctx.close(); }
-    });
+      } catch (e) { note(u.hash ? 'hash' : 'nav', `${tag}: not checked, ${e.message.split('\n')[0]}`); } finally { await ctx.close(); }
+    };
+    const again = [];
+    await pool(all.slice(0, +opt.links), 3, async (job) => { const bad = []; await visit(job, (k, m) => bad.push([k, m]), true); if (bad.length) again.push([job, bad]); });
+    // A failure counts only if it happens again with nothing else running. Numbers may differ between the two.
+    if (again.length) step(`repeating ${again.length} failed links`);
+    for (const [job, bad] of again) {
+      const twice = new Set(); const id = (m) => m.replace(/\d+/g, '#');
+      await visit(job, (k, m) => twice.add(k + id(m)), false);
+      for (const [k, m] of bad) (twice.has(k + id(m)) ? fail : note)(k, twice.has(k + id(m)) ? m : `${m} (once, not on a second try)`);
+    }
     // Only hold the curtain to the destination colour when the site mostly does that itself.
     const good = curtains.filter((c) => c.ok).length;
     if (good >= 2 && good > curtains.length / 2) curtains.filter((c) => !c.ok).forEach((c) => fail('nav', `${c.tag}: curtain was rgb(${c.curtain}), other curtains match their destination, here rgb(${c.want})`));
@@ -410,7 +439,9 @@ let bad = false;
 for (const [k, name] of Object.entries(CHECKS)) {
   if (!only.has(k)) continue;
   const r = res[k]; bad ||= r.fails.size > 0;
-  console.log(`${r.fails.size ? 'FAIL' : r.ran ? 'PASS' : 'SKIP'}  ${name} (${r.ran} checked)`);
+  // A pass that mostly could not be tested must not read as a clean one.
+  const missed = [...r.notes].filter((m) => /could not click|not checked,/.test(m)).length;
+  console.log(`${r.fails.size ? 'FAIL' : !r.ran ? 'SKIP' : missed > r.ran ? 'PART' : 'PASS'}  ${name} (${r.ran} checked${missed ? `, ${missed} could not be` : ''})`);
   for (const m of r.fails) console.log(`      x ${m}`);
   for (const m of r.notes) console.log(`      - ${m}`);
 }

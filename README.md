@@ -32,7 +32,7 @@ After each click it compares:
 - a transition overlay that never leaves
 - the Back button
 
-Two direct visits have to agree first, so clocks, counters and random content aren't reported.
+Two direct visits have to agree first, so clocks, counters and random content aren't reported. A difference only counts if it shows up again on a second try.
 
 It also runs six smaller checks: hash links that land in the wrong place, colours that don't match the section while scrolling, first-frame flicker, pages that crash when storage is blocked, animations that delay the largest element on a phone, and text that never appears.
 

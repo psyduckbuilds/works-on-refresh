@@ -10,7 +10,8 @@ This skill opens each page both ways and reports every difference, so nobody has
 "correct" looks like: the direct visit is the answer key.
 
 Two direct visits have to agree before anything is held against the click, so clocks, counters and
-random content are not reported.
+random content are not reported. A failed link is tried a second time on its own, and only what
+fails twice counts.
 
 ## Run
 
@@ -55,7 +56,7 @@ will be clicked too, so don't point it at a logged-in or live admin area.
   refresh, and compare. If it is a false alarm, say so and rerun with `--ignore`; don't change the
   site to satisfy the script.
 - Lead with click vs refresh, then the other results, then each confirmed bug with its cause and fix.
-- `SKIP` means nothing was tested, not that it passed. Pass on the `-` notes that mean something
+- `SKIP` means nothing was tested, and `PART` that most of it couldn't be. Neither is a pass. Pass on the `-` notes that mean something
   went unchecked: links not clicked, pages past the limit, no header found.
 - Fix only if asked. Then re-run the affected checks.
 

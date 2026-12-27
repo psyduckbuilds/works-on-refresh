@@ -14,7 +14,7 @@ section{min-height:900px;padding:90px 20px} [data-theme=night]:not(header){backg
 h1{font-size:60px;margin:0;overflow:hidden;height:70px} h1 span{display:block;transform:translateY(${bad ? '46px' : '110%'})}
 #curtain{position:fixed;inset:0;z-index:9;visibility:hidden}
 .late{opacity:0} .pill{position:relative;z-index:0;display:inline-block;padding:9px;color:#fff} .pill::before{content:'';position:absolute;inset:0;z-index:-1;background:#111}</style></head><body>
-<header data-theme="day">${Object.keys(BG).map((u) => `<a href="${u}">page ${u}</a>`).join('')}<a href="/#work">work</a></header><div id="curtain"></div>
+<div style="position:absolute;visibility:hidden"><a href="/a">closed menu copy</a></div><header data-theme="day">${Object.keys(BG).map((u) => `<a href="${u}">page ${u}</a>`).join('')}<a href="/#work">work</a></header><div id="curtain"></div>
 <main><section data-theme="${at === '/b' ? 'night' : 'day'}" style="background:${BG[at]}"><h1><span>Big jumpy type</span></h1><p class="${bad ? 'late' : ''}" id="lead">${'The largest text on the first phone screen. '.repeat(12)}</p></section>
 <section data-theme="night"><h2>Night</h2><div data-theme="day" style="width:200px">nested card</div></section>
 <section data-theme="day" id="work"><h2>Work</h2><span class="pill">Filled by a pseudo-element</span><p class="late" id="reveal">Revealed on scroll</p></section><section data-theme="day"><p>End</p></section></main>
@@ -24,6 +24,7 @@ ${bad ? "localStorage.getItem('x');" : "try{localStorage.getItem('x')}catch{}"}
 const hd=document.querySelector('header');
 const paint=()=>{ if(bad) return; hd.style.visibility='hidden'; const s=document.elementFromPoint(innerWidth/2,30)?.closest('section'); hd.style.visibility=''; if(s) hd.dataset.theme=s.dataset.theme; };
 addEventListener('scroll',paint); paint();
+if(!bad&&document.referrer){ document.documentElement.dataset.theme='leftover'; Promise.reject(new DOMException('The play() request was interrupted by a new load request.','AbortError')); }
 setTimeout(()=>{document.querySelector('h1 span').animate([{transform:getComputedStyle(document.querySelector('h1 span')).transform},{transform:'none'}],{duration:500,fill:'forwards'})},900);
 if(bad&&document.referrer&&location.pathname==='/c'){ document.querySelector('#work h2').style.opacity=0; document.title='stale'; setTimeout(()=>{throw new Error('only after click')},50); }
 if(bad) setTimeout(()=>{lead.style.opacity=1},3500);
@@ -44,6 +45,7 @@ async function run(bad) {
 }
 const [good, broken] = await Promise.all([run(false), run(true)]);
 assert.deepEqual(good.status, Array(7).fill('PASS'), `healthy site:\n${good.out}`); assert.equal(good.code, 0);
+assert(!good.out.includes('could not click'), good.out); assert(good.out.includes('page theme "leftover"'), good.out);
 assert.deepEqual(broken.status, Array(7).fill('FAIL'), `broken site:\n${broken.out}`); assert.equal(broken.code, 1);
 for (const m of ['invisible after the click, but shows on refresh: "Work"', 'tab title is "stale"', 'errors only after the click: only after click']) assert(broken.out.includes(m), `missed: ${m}\n${broken.out}`);
 console.log(broken.out + '\nok: healthy site passes 7/7, broken site fails 7/7');
