@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Fieldnotes</title>
+<style>
+  body { margin: 0; font: 18px/1.5 system-ui, sans-serif; color: #1d2a24; background: #f3f5ef; }
+  nav { display: flex; gap: 28px; padding: 22px 48px; } nav b { margin-right: auto; } a { color: inherit; }
+  main { padding: 20px 48px 80px; } h1 { font-size: 52px; line-height: 1.1; margin: 0 0 28px; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .card { padding: 20px 22px 60px; border-radius: 12px; background: #d5e3cf; } .card h2 { font-size: 22px; margin: 0 0 6px; } .card p { margin: 0; }
+  .reveal { opacity: 0; transform: translateY(24px); transition: opacity .6s, transform .6s; } .reveal.in { opacity: 1; transform: none; }
+</style>
+</head>
+<body>
+<nav><b>Fieldnotes</b><a href="/">Home</a><a href="/work">Work</a></nav>
+<main></main>
+<script>
+  const card = (h, p) => `<div class="card reveal"><h2>${h}</h2><p>${p}</p></div>`;
+  const pages = {
+    '/': ['Fieldnotes', 'Maps for people who walk', card('Quiet', 'Routes away from roads.') + card('Shaded', 'Trees most of the way.') + card('Short', 'Back before lunch.')],
+    '/work': ['Work · Fieldnotes', 'Three walks we mapped', card('River loop', '6 km along the water.') + card('Old quarry', '4 km, one steep climb.') + card('Orchard path', '9 km, flat all the way.')],
+  };
+  function render() {
+    const [title, h1, cards] = pages[location.pathname] ?? pages['/'];
+    document.title = title;
+    document.querySelector('main').innerHTML = `<h1>${h1}</h1><div class="cards">${cards}</div>`;
+  }
+  function reveal() {
+    const seen = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && e.target.classList.add('in')));
+    document.querySelectorAll('.reveal').forEach((el) => seen.observe(el));
+  }
+  document.querySelector('nav').addEventListener('click', (e) => {
+    const a = e.target.closest('a'); if (!a) return;
+    e.preventDefault(); history.pushState(null, '', a.href); render(); // the bug: reveal() never runs for the new page
+  });
+  addEventListener('popstate', () => { render(); reveal(); });
+  render(); reveal();
+</script>
+</body>
+</html>
